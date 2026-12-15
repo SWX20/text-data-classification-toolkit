@@ -1,4 +1,5 @@
 """分类模型模块单元测试."""
+import joblib
 import pytest
 
 from textkit.dataset import generate_sample_data, split_data
@@ -36,8 +37,47 @@ def test_save_and_load(tmp_path, data):
     clf = TextClassifier(model_type="nb").fit(train_x, train_y)
     path = str(tmp_path / "clf.joblib")
     clf.save(path)
+    payload = joblib.load(path)
+    assert payload["format_version"] == 1
     loaded = TextClassifier.load(path)
     assert list(loaded.predict(test_x)) == list(clf.predict(test_x))
+
+
+def test_save_failure_preserves_existing_model(tmp_path, data, monkeypatch):
+    train_x, _, train_y, _ = data
+    classifier = TextClassifier(model_type="nb").fit(train_x, train_y)
+    path = tmp_path / "existing.joblib"
+    path.write_bytes(b"old-model")
+
+    def fail_dump(*args, **kwargs):
+        raise OSError("模拟写入失败")
+
+    monkeypatch.setattr(joblib, "dump", fail_dump)
+    with pytest.raises(OSError, match="模拟写入失败"):
+        classifier.save(str(path))
+    assert path.read_bytes() == b"old-model"
+
+
+def test_load_rejects_incomplete_model_file(tmp_path):
+    path = tmp_path / "invalid.joblib"
+    joblib.dump({}, path)
+    with pytest.raises(ValueError, match="缺少必要字段"):
+        TextClassifier.load(str(path))
+
+
+def test_load_rejects_invalid_pipeline(tmp_path):
+    path = tmp_path / "invalid-pipeline.joblib"
+    joblib.dump(
+        {
+            "format_version": 1,
+            "pipeline": "not-a-pipeline",
+            "model_type": "nb",
+            "classes": ["体育"],
+        },
+        path,
+    )
+    with pytest.raises(ValueError, match="pipeline 类型不正确"):
+        TextClassifier.load(str(path))
 
 
 def test_top_features(data):
@@ -56,3 +96,13 @@ def test_invalid_model_type():
 def test_svm_has_no_probability():
     with pytest.raises(NotImplementedError):
         TextClassifier(model_type="svm").predict_proba(["测试文本"])
+
+
+def test_evaluate_includes_training_classes_missing_from_test():
+    classifier = TextClassifier(model_type="nb").fit(
+        ["足球比赛", "篮球联赛", "人工智能", "计算机视觉"],
+        ["体育", "体育", "科技", "科技"],
+    )
+    metrics = classifier.evaluate(["足球比赛"], ["体育"])
+    assert "科技" in metrics["report"]
+    assert metrics["macro_f1"] == pytest.approx(0.5)

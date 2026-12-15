@@ -3,8 +3,10 @@
 包含文本清洗（去 HTML / URL / 数字 / 标点）、中文分词（jieba）、停用词过滤
 以及词频统计等常用功能。所有类都支持直接调用（__call__），方便串联使用。
 """
+import io
 import re
 from collections import Counter
+from pathlib import Path
 from typing import Iterable, List, Optional, Sequence, Set
 
 import jieba
@@ -109,6 +111,28 @@ class TextCleaner:
     def __call__(self, text: str) -> str:
         return self.clean(text)
 
+    def to_config(self) -> dict:
+        """导出可持久化的清洗配置。"""
+        return {
+            "remove_numbers": self.remove_numbers,
+            "remove_punct": self.remove_punct,
+            "lowercase": self.lowercase,
+        }
+
+    @classmethod
+    def from_config(cls, config: dict) -> "TextCleaner":
+        """从持久化配置恢复清洗器。"""
+        if not isinstance(config, dict):
+            raise ValueError("清洗器配置格式无效")
+        options = {
+            "remove_numbers": config.get("remove_numbers", True),
+            "remove_punct": config.get("remove_punct", True),
+            "lowercase": config.get("lowercase", True),
+        }
+        if not all(isinstance(value, bool) for value in options.values()):
+            raise ValueError("清洗器配置中的开关必须是布尔值")
+        return cls(**options)
+
 
 class ChineseTokenizer:
     """中文分词器（基于 jieba）.
@@ -127,14 +151,35 @@ class ChineseTokenizer:
         min_word_len: int = 2,
         use_default_stopwords: bool = True,
         user_dict: Optional[str] = None,
+        user_dict_entries: Optional[Iterable[str]] = None,
     ) -> None:
         base = set(DEFAULT_STOPWORDS) if use_default_stopwords else set()
         if stopwords is not None:
             base |= set(stopwords)
         self.stopwords: Set[str] = base
         self.min_word_len = min_word_len
-        if user_dict:
-            jieba.load_userdict(user_dict)
+        self.user_dict = user_dict
+        if user_dict_entries is None and user_dict:
+            user_dict_entries = self._read_user_dict(user_dict)
+        raw_entries = list(user_dict_entries or [])
+        if not all(isinstance(line, str) for line in raw_entries):
+            raise ValueError("自定义词典内容必须全部是字符串")
+        self.user_dict_entries = [
+            line.strip()
+            for line in raw_entries
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        if self.user_dict_entries:
+            jieba.load_userdict(io.StringIO("\n".join(self.user_dict_entries)))
+
+    @staticmethod
+    def _read_user_dict(path: str) -> List[str]:
+        """读取 UTF-8 自定义词典内容。"""
+        try:
+            content = Path(path).read_text(encoding="utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"自定义词典必须使用 UTF-8 编码：{path}") from exc
+        return content.splitlines()
 
     def tokenize(self, text: str) -> List[str]:
         """对单条文本分词，返回过滤后的词列表。"""
@@ -153,6 +198,42 @@ class ChineseTokenizer:
 
     def __call__(self, text: str) -> List[str]:
         return self.tokenize(text)
+
+    def to_config(self) -> dict:
+        """导出可持久化的分词配置。"""
+        return {
+            "stopwords": sorted(self.stopwords),
+            "min_word_len": self.min_word_len,
+            "user_dict": self.user_dict,
+            "user_dict_entries": self.user_dict_entries,
+        }
+
+    @classmethod
+    def from_config(cls, config: dict) -> "ChineseTokenizer":
+        """从持久化配置恢复分词器。"""
+        if not isinstance(config, dict):
+            raise ValueError("分词器配置格式无效")
+        stopwords = config.get("stopwords", [])
+        if not isinstance(stopwords, (list, tuple, set)):
+            raise ValueError("分词器停用词配置必须是列表")
+        min_word_len = config.get("min_word_len", 2)
+        if not isinstance(min_word_len, int) or min_word_len < 1:
+            raise ValueError("分词器最小词长必须是正整数")
+        user_dict = config.get("user_dict")
+        if user_dict is not None and not isinstance(user_dict, str):
+            raise ValueError("分词器自定义词典路径必须是字符串")
+        user_dict_entries = config.get("user_dict_entries", [])
+        if not isinstance(user_dict_entries, (list, tuple)):
+            raise ValueError("分词器自定义词典内容必须是列表")
+        if not all(isinstance(line, str) for line in user_dict_entries):
+            raise ValueError("分词器自定义词典内容必须全部是字符串")
+        return cls(
+            stopwords=stopwords,
+            min_word_len=min_word_len,
+            use_default_stopwords=False,
+            user_dict=user_dict,
+            user_dict_entries=user_dict_entries,
+        )
 
 
 def preprocess_text(

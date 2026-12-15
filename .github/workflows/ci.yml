@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.8", "3.10", "3.12"]
+        python-version: ["3.12", "3.13"]
 
     steps:
       - name: Checkout repository
@@ -28,8 +28,36 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
+      - name: Run static checks
+        run: ruff check textkit tests scripts examples run.py setup.py
+
       - name: Run unit tests
         run: python -m pytest tests -q
 
+      - name: Check dataset quality
+        run: |
+          python run.py profile \
+            --data data/sample/train.csv \
+            --test data/sample/test.csv
+
+      - name: Benchmark sample dataset
+        run: |
+          python run.py compare \
+            --train data/sample/train.csv \
+            --test data/sample/test.csv \
+            --deduplicate \
+            --drop-overlap \
+            --cv 3 \
+            --output-dir reports/ci
+
       - name: Smoke test CLI demo
-        run: python run.py demo --n-per-class 10
+        run: |
+          python run.py demo \
+            --n-per-class 10 \
+            --data-dir data/generated/sample \
+            --output models/ci-demo.joblib
+
+      - name: Build and verify wheel
+        run: |
+          python -m build --wheel
+          python -c "import glob, zipfile; path = glob.glob('dist/*.whl')[0]; names = zipfile.ZipFile(path).namelist(); assert any('data/sample/train.csv' in name for name in names); assert any('data/stopwords/stopwords_zh.txt' in name for name in names); print(path)"

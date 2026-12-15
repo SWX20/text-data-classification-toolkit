@@ -1,4 +1,7 @@
 include README.md
 include LICENSE
 include requirements.txt
-recursive-include data *.csv *.txt
+include docs/*.md
+include scripts/*.py
+recursive-include data/sample *.csv
+recursive-include data/stopwords *.txt

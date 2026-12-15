@@ -31,6 +31,9 @@ ENV/
 models/*.joblib
 models/*.pkl
 output/
+reports/
+data/generated/
+data/tnews*/
 *.log
 
 # OS
@@ -39,3 +42,7 @@ Thumbs.db
 
 # WorkBuddy workspace data
 .workbuddy/
+
+# 误放入本项目的其他课程检查副本
+/_inspect_gesture/
+/_inspect_fresh_20261215/

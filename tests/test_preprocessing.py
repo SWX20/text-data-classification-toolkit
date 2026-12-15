@@ -1,5 +1,6 @@
 """预处理模块单元测试."""
-import pytest
+
+import jieba
 
 from textkit.preprocessing import (
     ChineseTokenizer,
@@ -43,6 +44,23 @@ class TestChineseTokenizer:
     def test_preprocess_text_string(self):
         result = preprocess_text("<p>人工智能改变世界</p>", return_string=True)
         assert isinstance(result, str) and len(result) > 0
+
+    def test_user_dict_config_is_self_contained(self, tmp_path):
+        path = tmp_path / "user_dict.txt"
+        word = "自然语言处理技术"
+        path.write_text(f"{word} 100000 n\n", encoding="utf-8")
+        tokenizer = ChineseTokenizer(
+            min_word_len=1,
+            use_default_stopwords=False,
+            user_dict=str(path),
+        )
+        config = tokenizer.to_config()
+        path.unlink()
+        jieba.del_word(word)
+
+        restored = ChineseTokenizer.from_config(config)
+        assert restored.user_dict_entries == [f"{word} 100000 n"]
+        assert word in restored.tokenize(f"{word}很有价值")
 
 
 class TestStopwords:
